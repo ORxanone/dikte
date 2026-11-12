@@ -18,6 +18,7 @@ import os
 import threading
 import time
 import unittest
+import unittest.mock
 import wave
 
 from dikte import api
@@ -44,6 +45,7 @@ REQUESTY = api.Target("requesty", "Requesty", "rqsty-test",
                       api.REQUESTY_URL, "openai/gpt-4o-transcribe")
 GEMINI = api.Target("gemini", "Google AI Studio", "AIza-test", api.GEMINI_URL,
                     "gemini-3.5-flash-lite")
+SONIOX = api.Target("soniox", "Soniox", "snx-test", api.SONIOX_URL, "stt-async-v6")
 
 
 class TimestampModel(unittest.TestCase):
@@ -359,6 +361,150 @@ def sent_audio(request):
 def sent_ask(request):
     parts = sent_json(request)["messages"][1]["content"]
     return next(p for p in parts if p["type"] == "text")["text"]
+
+
+def soniox_replies(tokens, text="", polls=1):
+    """What Soniox answers, in order: upload, create, polls, transcript, deletes."""
+    return ([{"id": "file-1"}, {"id": "job-1"}]
+            + [{"status": "processing"}] * polls + [{"status": "completed"}]
+            + [{"text": text, "tokens": tokens}, {}, {}])
+
+
+class SonioxTranscribe(DikteTest):
+    """Soniox: upload, transcribe, wait, read, then delete both."""
+
+    def setUp(self):
+        super().setUp()
+        self.wav = make_wav(self.path("clip.wav"), speech(1.0))
+        for name, value in (("SONIOX_POLL_SECONDS", 0),
+                            ("_in_background", lambda work: work())):
+            patcher = unittest.mock.patch.object(api, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_the_whole_round_trip_and_both_deletes(self):
+        with fake_urlopen(*soniox_replies([], "Salam dünya")) as calls:
+            self.assertEqual(api.transcribe(SONIOX, self.wav, language="az"),
+                             "Salam dünya")
+        sent = [(c.get_method(), c.full_url.removeprefix(api.SONIOX_URL))
+                for c in calls]
+        self.assertEqual(sent, [
+            ("POST", "/files"), ("POST", "/transcriptions"),
+            ("GET", "/transcriptions/job-1"), ("GET", "/transcriptions/job-1"),
+            ("GET", "/transcriptions/job-1/transcript"),
+            ("DELETE", "/transcriptions/job-1"), ("DELETE", "/files/file-1"),
+        ])
+        self.assertEqual(calls[0].unredirected_hdrs["Authorization"], "Bearer snx-test")
+        self.assertEqual(sent_json(calls[1]), {
+            "model": "stt-async-v6", "file_id": "file-1", "language_hints": ["az"]})
+
+    def test_the_prompt_goes_as_context_terms_and_auto_sends_no_hint(self):
+        with fake_urlopen(*soniox_replies([], "x")) as calls:
+            api.transcribe(SONIOX, self.wav, language="auto",
+                           prompt="Kubernetes\n\n  Grafana \n")
+        ask = sent_json(calls[1])
+        self.assertNotIn("language_hints", ask)
+        self.assertEqual(ask["context"], {"terms": ["Kubernetes", "Grafana"]})
+
+    def test_a_failed_delete_does_not_lose_the_transcript(self):
+        replies = soniox_replies([], "qaldı")[:-2] + [http_error(500)]
+        with fake_urlopen(*replies) as calls:
+            self.assertEqual(api.transcribe(SONIOX, self.wav), "qaldı")
+        self.assertEqual(calls[-1].get_method(), "DELETE")
+        self.assertEqual(sum(c.get_method() == "DELETE" for c in calls), 2)
+
+    def test_a_failed_job_is_an_error_and_is_still_cleaned_up(self):
+        replies = [{"id": "file-1"}, {"id": "job-1"},
+                   {"status": "error", "error_message": "bad audio"}, {}, {}]
+        with fake_urlopen(*replies) as calls:
+            with self.assertRaisesRegex(api.ApiError, "bad audio"):
+                api.transcribe(SONIOX, self.wav)
+        self.assertEqual([c.get_method() for c in calls][-2:], ["DELETE", "DELETE"])
+
+    def test_a_stopped_dictation_still_deletes_the_upload(self):
+        # Stop lands while the job is being waited on. The deletes must still
+        # go out, and not through the stopped run's aborter.
+        original = api._request
+        deletes = []
+
+        def request(url, *args, aborter=None, **kwargs):
+            if kwargs.get("method") == "DELETE":
+                deletes.append((url.removeprefix(api.SONIOX_URL), aborter))
+            elif kwargs.get("method") == "GET":
+                raise api.Aborted
+            # The faked urlopen only answers a request with no aborter.
+            return original(url, *args, **kwargs)
+
+        with fake_urlopen({"id": "file-1"}, {"id": "job-1"}, {}, {}), \
+                unittest.mock.patch.object(api, "_request", request):
+            with self.assertRaises(api.Aborted):
+                api.transcribe(SONIOX, self.wav, aborter=api.Aborter())
+        self.assertEqual(deletes, [("/transcriptions/job-1", None),
+                                   ("/files/file-1", None)])
+
+    def test_a_dictionary_joined_with_commas_goes_as_separate_terms(self):
+        with fake_urlopen(*soniox_replies([], "x")) as calls:
+            api.transcribe(SONIOX, self.wav, prompt="Parasut, OpenFrame, Grafana")
+        self.assertEqual(sent_json(calls[1])["context"]["terms"],
+                         ["Parasut", "OpenFrame", "Grafana"])
+
+    def test_a_blip_while_waiting_does_not_start_over(self):
+        replies = [{"id": "file-1"}, {"id": "job-1"}, http_error(502),
+                   {"status": "completed"}, {"text": "davam", "tokens": []}, {}, {}]
+        with fake_urlopen(*replies) as calls:
+            self.assertEqual(api.transcribe(SONIOX, self.wav), "davam")
+        self.assertEqual(sum(c.full_url.endswith("/files") for c in calls), 1)
+
+    def test_an_answer_without_an_id_is_an_api_error(self):
+        with fake_urlopen({"oops": 1}):
+            with self.assertRaises(api.ApiError):
+                api.transcribe(SONIOX, self.wav)
+
+    def test_odd_tokens_are_skipped_not_glued(self):
+        tokens = [{"text": "foo", "start_ms": 0, "end_ms": 100},
+                  {"text": " ", "start_ms": 100, "end_ms": 110},
+                  {"text": "bar", "start_ms": 120, "end_ms": 200},
+                  {"text": "", "start_ms": None},
+                  {"text": " baz"}, "junk"]
+        self.assertEqual([w["word"] for w in api._soniox_words(tokens)],
+                         ["foo", "bar"])
+        self.assertEqual(api._soniox_words(None), [])
+
+    def test_timestamp_model_keeps_the_soniox_model(self):
+        self.assertEqual(api.timestamp_model("soniox", "stt-async-v6"),
+                         "stt-async-v6")
+
+    def test_no_key_sends_nothing(self):
+        with fake_urlopen({}) as calls:
+            with self.assertRaises(api.ApiError):
+                api.transcribe(SONIOX._replace(api_key=""), self.wav)
+        self.assertEqual(calls, [])
+
+    def test_sub_word_tokens_become_timed_words_and_cues(self):
+        tokens = [{"text": "Bu", "start_ms": 990, "end_ms": 1100},
+                  {"text": " ten", "start_ms": 1170, "end_ms": 1300},
+                  {"text": "ant", "start_ms": 1350, "end_ms": 1500},
+                  {"text": " məsələsi.", "start_ms": 1600, "end_ms": 2400}]
+        self.assertEqual(api._soniox_words(tokens), [
+            {"word": "Bu", "start": 0.99, "end": 1.1},
+            {"word": "tenant", "start": 1.17, "end": 1.5},
+            {"word": "məsələsi.", "start": 1.6, "end": 2.4}])
+        with fake_urlopen(*soniox_replies(tokens, "Bu tenant məsələsi.")):
+            cues = api.transcribe_segments(SONIOX, self.wav)
+        self.assertEqual(cues[0][2], "Bu tenant məsələsi.")
+        self.assertAlmostEqual(cues[0][0], 0.99)
+
+    def test_the_model_list_keeps_only_file_models(self):
+        catalog = {"models": [
+            {"id": "stt-rt-v6", "transcription_mode": "real_time"},
+            {"id": "stt-async-v6", "transcription_mode": "async"},
+            {"id": "stt-async-v5", "transcription_mode": "async"}]}
+        with fake_urlopen(catalog):
+            self.assertEqual(api.soniox_models("snx-test"),
+                             ["stt-async-v5", "stt-async-v6"])
+        with fake_urlopen({"data": []}):
+            with self.assertRaises(api.ApiError):
+                api.soniox_models("snx-test")
 
 
 class GeminiTranscribe(DikteTest):

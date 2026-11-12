@@ -675,6 +675,10 @@ DEFAULTS = {
     # Google's OpenAI-compatible endpoint. It has no /audio/transcriptions, so
     # api.py sends dictation there as audio inside a chat request.
     "gemini_base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+    "soniox_api_key": "",
+    # Soniox's own REST API, not an OpenAI-compatible one: api.py uploads the
+    # recording, waits for the transcript and deletes both again.
+    "soniox_base_url": "https://api.soniox.com/v1",
     "deepseek_api_key": "",
     "deepseek_base_url": "https://api.deepseek.com",
     "opencode_api_key": "",
@@ -695,6 +699,8 @@ DEFAULTS = {
     "requesty_transcribe_model": "openai/gpt-4o-transcribe",
     # Google's fastest model that takes audio. No segment times come back.
     "gemini_transcribe_model": "gemini-3.5-flash-lite",
+    # A file (async) model: a recording is sent whole, not streamed.
+    "soniox_transcribe_model": "stt-async-v6",
     "custom_transcribe_model": "",  # empty -> whatever the server serves
     # A stored language overrides this default. Hosted providers receive no
     # language hint in auto mode; local whisper also reports the detected code.
@@ -895,6 +901,8 @@ TRANSCRIBERS = {
                             "requesty_base_url", "requesty_transcribe_model"),
     "gemini": Transcriber("Google AI Studio", "gemini_api_key", "gemini_base_url",
                           "gemini_transcribe_model"),
+    "soniox": Transcriber("Soniox", "soniox_api_key", "soniox_base_url",
+                          "soniox_transcribe_model"),
     "custom": Transcriber("Custom server", "custom_api_key", "custom_base_url",
                           "custom_transcribe_model"),
 }

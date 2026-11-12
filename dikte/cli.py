@@ -543,7 +543,7 @@ def cmd_history_clear(opts):
 
 SECRET_KEYS = ("openai_api_key", "groq_api_key", "openrouter_api_key",
                "gemini_api_key", "deepseek_api_key", "opencode_api_key", "requesty_api_key",
-               "custom_api_key")
+               "custom_api_key", "soniox_api_key")
 
 
 def _mask(key, value):
@@ -744,6 +744,9 @@ def cmd_models(opts):
             # The chat models are the ones that transcribe there. The listing
             # names no input types, so one that takes no audio cannot be left out.
             models = api.gemini_models(conf.gemini_key(), conf["gemini_base_url"])
+        elif opts.provider == "soniox":
+            models = api.soniox_models(conf.api_key("soniox_api_key"),
+                                       conf["soniox_base_url"])
         else:
             who = cfg.TRANSCRIBERS[opts.provider]
             models = api.openai_models(conf.api_key(who.key), conf[who.url],
@@ -777,6 +780,9 @@ def cmd_test_key(opts):
             elif name == "gemini":
                 count = len(api.gemini_models(conf.gemini_key(),
                                               conf["gemini_base_url"]))
+                message = f"connection works, {count} models visible"
+            elif name == "soniox":
+                count = len(api.soniox_models(conf.api_key(who.key), conf[who.url]))
                 message = f"connection works, {count} models visible"
             else:
                 count = len(api.openai_models(conf.api_key(who.key), conf[who.url],

@@ -76,6 +76,7 @@ TRANSCRIBE_MODELS = {
         "openai/gpt-4o-transcribe", "openai/gpt-4o-mini-transcribe",
         "openai/whisper-1",
     ],
+    "soniox": ["stt-async-v6", "stt-async-v5"],
     "gemini": [
         "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.5-flash",
         "gemini-2.5-flash-lite",
@@ -1625,6 +1626,9 @@ class SettingsWindow(QDialog):
         self.requesty_key = self._key_row(
             keys_form, "requesty", t("(falls back to REQUESTY_API_KEY)"),
             self._test_requesty)
+        self.soniox_key = self._key_row(
+            keys_form, "soniox", t("(falls back to SONIOX_API_KEY)"),
+            self._test_soniox)
         # The one provider whose address is not known in advance, so it is the
         # one with an address field; the others keep theirs in the config.
         self.custom_url = QLineEdit()
@@ -3333,6 +3337,8 @@ class SettingsWindow(QDialog):
                 elif provider == "gemini":
                     # Unfiltered for audio: the listing names no input types.
                     models = api.gemini_models(key, base)
+                elif provider == "soniox":
+                    models = api.soniox_models(key, base, service)
                 else:
                     models = api.openai_models(key, base, service)
                 self._transcribe_models_loaded.emit(models, "")
@@ -3683,6 +3689,13 @@ class SettingsWindow(QDialog):
         self._test_key("requesty", lambda: t(
             "Connection works. {count} models visible.",
             count=len(api.openai_models(key, base, "Requesty")),
+        ))
+
+    def _test_soniox(self):
+        key, base = self._typed_key("soniox")
+        self._test_key("soniox", lambda: t(
+            "Connection works. {count} audio models visible.",
+            count=len(api.soniox_models(key, base, "Soniox")),
         ))
 
     def _test_custom(self):

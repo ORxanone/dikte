@@ -336,6 +336,7 @@ TR = {
     "(falls back to DEEPSEEK_API_KEY)": "(boşsa DEEPSEEK_API_KEY kullanılır)",
     "(falls back to OPENCODE_API_KEY)": "(boşsa OPENCODE_API_KEY kullanılır)",
     "(falls back to REQUESTY_API_KEY)": "(boşsa REQUESTY_API_KEY kullanılır)",
+    "(falls back to SONIOX_API_KEY)": "(boşsa SONIOX_API_KEY kullanılır)",
     "Custom server": "Özel sunucu",
     "Custom server address": "Özel sunucu adresi",
     "OpenAI-compatible, e.g. http://localhost:8000/v1":

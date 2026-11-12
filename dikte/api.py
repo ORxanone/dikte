@@ -36,6 +36,7 @@ import secrets
 import socket
 import sys
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -51,6 +52,7 @@ GROQ_URL = "https://api.groq.com/openai/v1"
 OPENROUTER_URL = "https://openrouter.ai/api/v1"
 REQUESTY_URL = "https://router.requesty.ai/v1"
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
+SONIOX_URL = "https://api.soniox.com/v1"
 
 # The floor for a local request. The timeouts elsewhere are sized for a hosted
 # API, where a slow answer is a bill running; here the only thing being spent is
@@ -152,7 +154,7 @@ def timestamp_model(provider, selected="", file_model=""):
     there is no telling what else it serves. Google AI Studio has no model that
     returns times, so it keeps its own and the run is refused further on.
     """
-    if provider == "custom" or provider in UNTIMED:
+    if provider in ("custom", "soniox") or provider in UNTIMED:
         return selected
     if provider in ("groq", "local"):
         return selected or "whisper-large-v3-turbo"
@@ -352,8 +354,8 @@ def _authenticated_request(url, data=None, headers=None, method=None):
     return request
 
 
-def _request(url, data, headers, timeout=120, aborter=None):
-    req = _authenticated_request(url, data=data, headers=headers, method="POST")
+def _request(url, data, headers, timeout=120, aborter=None, method="POST"):
+    req = _authenticated_request(url, data=data, headers=headers, method=method)
     try:
         with _opened(req, timeout, aborter) as resp:
             return json.loads(resp.read().decode("utf-8"))
@@ -889,12 +891,161 @@ def _gemini_transcribe(target, audio_path, language, prompt, timeout, aborter,
     return " ".join(text for text in heard.texts if text)
 
 
+# Soniox has an API of its own rather than OpenAI's: the file is uploaded, a
+# transcription is made of it and waited on, its transcript is read, and both
+# are deleted again so the recording does not stay on their servers. Soniox
+# deletes either at any point, even a transcription still being worked on
+# (checked against the live API, 2026-11-12: 204 both times).
+SONIOX_POLL_SECONDS = 0.3
+SONIOX_POLL_CEILING = 2.0
+
+
+def _in_background(work):
+    """Run `work` off the dictation's critical path (tests make it inline).
+
+    Not a daemon: a `dikte transcribe` that has printed its text exits right
+    away, and a daemon would be killed with the deletes unsent. The process
+    waits for them instead, a second or two at most.
+    """
+    threading.Thread(target=work).start()
+
+
+def _soniox_forget(target, paths):
+    """Delete what was left on Soniox, without the dictation waiting for it.
+
+    Each delete is another round trip of half a second, and the transcript is
+    already in hand. Not tied to the Stop button either: a stopped dictation
+    is exactly the one whose recording should not be left behind. A delete
+    that fails is given up on; Soniox answers a good one with an empty body,
+    which is the parse error suppressed here.
+    """
+    base = target.base_url.rstrip("/")
+
+    def work():
+        for path in paths:
+            with contextlib.suppress(ApiError):
+                _request(f"{base}{path}", None,
+                         _headers(target.provider, target.api_key),
+                         timeout=10, method="DELETE")
+
+    _in_background(work)
+
+
+def _soniox_id(answer):
+    ident = answer.get("id")
+    if not isinstance(ident, str) or not ident:
+        raise ApiError(t("Could not parse the response: {error}", error="no id"))
+    return ident
+
+
+def _soniox_transcript(target, audio_path, language, prompt, timeout, aborter):
+    """Soniox's transcript: {"text": ..., "tokens": [{text, start_ms, end_ms}]}.
+
+    `timeout` is per request, as it is for the other providers, and also how
+    long the transcription is waited on once it has been made.
+    """
+    if not target.api_key:
+        raise ApiError(t("{service} API key is empty. Add it in Settings.",
+                         service=target.service))
+    base = target.base_url.rstrip("/")
+
+    def call(method, path, body=None, ctype="application/json"):
+        if aborter is not None:
+            aborter.check()
+        try:
+            answer = _request(f"{base}{path}", body,
+                              _headers(target.provider, target.api_key, ctype),
+                              timeout=timeout, aborter=aborter, method=method)
+        except ApiError as exc:
+            raise explain(exc, target.service) from None
+        if not isinstance(answer, dict):
+            raise ApiError(t("Could not parse the response: {error}",
+                             error=type(answer).__name__))
+        return answer
+
+    body, ctype = _multipart([], "file", audio_path)
+    file_id = _soniox_id(call("POST", "/files", body, ctype))
+    leftovers = [f"/files/{file_id}"]
+    try:
+        ask = {"model": target.model, "file_id": file_id}
+        if language and language != "auto":
+            ask["language_hints"] = [language]
+        # The dictionary arrives joined with commas or one entry a line.
+        terms = [term.strip() for term in re.split(r"[,\n]", prompt or "")
+                 if term.strip()]
+        if terms:
+            ask["context"] = {"terms": terms}
+        job = _soniox_id(call("POST", "/transcriptions",
+                              json.dumps(ask).encode("utf-8")))
+        leftovers.insert(0, f"/transcriptions/{job}")
+        deadline = time.monotonic() + timeout
+        pause = SONIOX_POLL_SECONDS
+        while True:
+            try:
+                state = call("GET", f"/transcriptions/{job}")
+            except ApiError as exc:
+                # One bad minute on the way to a job that is still running is
+                # no reason to upload the recording all over again.
+                if not exc.retryable or time.monotonic() > deadline:
+                    raise
+                state = {}
+            status = state.get("status")
+            if status == "completed":
+                break
+            if status in ("error", "failed"):
+                raise ApiError(f"{target.service}: "
+                               f"{state.get('error_message') or status}")
+            if time.monotonic() > deadline:
+                raise ApiError(t("Could not connect: {reason}", reason="timed out"),
+                               retryable=True)
+            time.sleep(pause)
+            pause = min(pause * 1.5, SONIOX_POLL_CEILING)
+        return call("GET", f"/transcriptions/{job}/transcript")
+    finally:
+        _soniox_forget(target, leftovers)
+
+
+def _soniox_words(tokens):
+    """Soniox's sub-word tokens joined into words with times in seconds.
+
+    A token that starts with a space begins a new word, and so does one after
+    a token that is only a space; any other continues the word before it
+    ("ten" + "ant"), the same convention whisper's pieces use. A token with no
+    text or no times is skipped rather than trusted.
+    """
+    words = []
+    gap = True
+    for token in tokens if isinstance(tokens, list) else []:
+        if not isinstance(token, dict) or not isinstance(token.get("text"), str):
+            continue
+        text = token["text"]
+        if not text.strip():
+            gap = True
+            continue
+        try:
+            start = float(token["start_ms"]) / 1000
+            end = float(token["end_ms"]) / 1000
+        except (KeyError, TypeError, ValueError):
+            continue
+        if words and not gap and _continues_a_word(words[-1]["word"], text):
+            words[-1]["word"] += text
+            words[-1]["end"] = end
+        else:
+            words.append({"word": text.strip(), "start": start, "end": end})
+        gap = text[-1:].isspace()
+    return words
+
+
 def transcribe(target, audio_path, language="", prompt="", timeout=300, aborter=None,
                heard=None):
     """The words in the recording. `heard` is a Heard kept across retries."""
     if target.provider == "gemini":
         text = _gemini_transcribe(target, audio_path, language, prompt, timeout,
                                   aborter, heard)
+    elif target.provider == "soniox":
+        text = _soniox_transcript(target, audio_path, language, prompt, timeout,
+                                  aborter).get("text")
+        text = text if isinstance(text, str) else ""
     else:
         data = _transcribe_request(
             target, audio_path, language, prompt, "json", timeout=timeout,
@@ -952,6 +1103,18 @@ def transcribe_segments(target, audio_path, language="", prompt="", timeout=300,
     """[(start_seconds, end_seconds, text)] using whisper-1's verbose response."""
     if not gives_times(target.provider):
         raise no_times(target.service)
+    if target.provider == "soniox":
+        # Every Soniox model times its words, so the one chosen does it.
+        data = _soniox_transcript(target, audio_path, language, prompt, timeout,
+                                  aborter)
+        cues = cues_from_words(_soniox_words(data.get("tokens")))
+        if cues:
+            return cues
+        text = data.get("text")
+        text = text.strip() if isinstance(text, str) else ""
+        if not text:
+            raise ApiError(t("Transcript came back empty."))
+        return [(0.0, 0.0, text)]
     target = target._replace(model=timestamp_model(target.provider, target.model,
                                                    target.file_model))
     ask = dict(language=language, prompt=prompt, response_format="verbose_json",
@@ -1430,6 +1593,30 @@ def custom_models(api_key, base_url, service, transcription=False):
         audio = [i for i in ids if "transcribe" in i or "whisper" in i]
         return audio or ids
     return ids
+
+
+def soniox_models(api_key, base_url=SONIOX_URL, service="Soniox"):
+    """The file (async) models: the ones a recording can be sent to whole.
+
+    Soniox lists its models under "models" rather than OpenAI's "data", and
+    its real-time ones take a live stream, which Dikte does not send.
+    """
+    if not api_key:
+        raise ApiError(t("{service} API key is empty. Add it in Settings.",
+                         service=service))
+    try:
+        data = _get_json(
+            f"{base_url.rstrip('/')}/models",
+            {"Authorization": f"Bearer {api_key}", "User-Agent": USER_AGENT},
+        )
+    except ApiError as exc:
+        raise explain(exc, service) from None
+    rows = data.get("models") if isinstance(data, dict) else None
+    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        raise ApiError(t("The provider returned an invalid model catalog."))
+    return sorted(row["id"] for row in rows
+                  if isinstance(row.get("id"), str)
+                  and row.get("transcription_mode") == "async")
 
 
 def openai_models(api_key, base_url=OPENAI_URL, service="OpenAI"):
