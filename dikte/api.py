@@ -33,7 +33,9 @@ import mimetypes
 import os
 import re
 import secrets
+import shutil
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -125,7 +127,7 @@ def custom_base(base_url, service):
 
 # What transcribes without any segment times at all, so there is no other
 # model on it to send a timestamped run to.
-UNTIMED = frozenset({"gemini"})
+UNTIMED = frozenset({"gemini", "claude"})
 
 
 def gives_times(provider):
@@ -1036,10 +1038,62 @@ def _soniox_words(tokens):
     return words
 
 
+# Claude: the speech to text Claude Code dictates with, reached through the
+# voice-dictate2 command (~/voice-dictate-v2). That speaks the websocket
+# protocol and refreshes the Claude Code login under Claude Code's own locks,
+# so neither is written twice. It is not a published API and can change with
+# any Claude Code release. It gives no times, and the model field carries how
+# many streams a recording is sent in at once (CLAUDE_STREAMS).
+CLAUDE_CLI = "voice-dictate2"
+CLAUDE_STREAMS = ("4", "2", "1")
+
+
+def claude_cli():
+    """The voice-dictate2 command, or None. Autostart may leave ~/.local/bin off PATH."""
+    found = shutil.which(CLAUDE_CLI)
+    if found:
+        return found
+    fallback = os.path.expanduser(os.path.join("~", ".local", "bin", CLAUDE_CLI))
+    return fallback if os.access(fallback, os.X_OK) else None
+
+
+def _claude_transcribe(target, audio_path, language, prompt, aborter):
+    """voice-dictate2 transcribe: the text on stdout, the reason on stderr.
+
+    No timeout of its own: an hour of film on one stream is a quarter hour of
+    work, and voice-dictate2 already gives up on a piece the server sits on.
+    The Stop button kills it.
+    """
+    cli = claude_cli()
+    if not cli:
+        raise ApiError(t("voice-dictate2 not found. Install it from ~/voice-dictate-v2."))
+    command = [cli, "transcribe", audio_path, "--streams", target.model or "1"]
+    if language and language != "auto":
+        command += ["--lang", language]
+    terms = [term.strip() for term in re.split(r"[,\n]", prompt or "") if term.strip()]
+    if terms:
+        command += ["--keyterms", ",".join(terms)]
+    if aborter is not None:
+        aborter.check()
+    proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True, encoding="utf-8")
+    holding = aborter.holding(proc.kill) if aborter is not None else contextlib.nullcontext()
+    with holding:
+        out, err = proc.communicate()
+    if aborter is not None:
+        aborter.check()
+    if proc.returncode != 0:
+        lines = (err or "").strip().splitlines()
+        raise ApiError(f"{target.service}: {lines[-1] if lines else proc.returncode}")
+    return out
+
+
 def transcribe(target, audio_path, language="", prompt="", timeout=300, aborter=None,
                heard=None):
     """The words in the recording. `heard` is a Heard kept across retries."""
-    if target.provider == "gemini":
+    if target.provider == "claude":
+        text = _claude_transcribe(target, audio_path, language, prompt, aborter)
+    elif target.provider == "gemini":
         text = _gemini_transcribe(target, audio_path, language, prompt, timeout,
                                   aborter, heard)
     elif target.provider == "soniox":

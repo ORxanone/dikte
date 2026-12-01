@@ -247,6 +247,21 @@ class TranscribeTarget(DikteTest):
         self.assertEqual(target.base_url, "https://router.requesty.ai/v1")
         self.assertEqual(target.model, "openai/gpt-4o-transcribe")
 
+    def test_claude_when_it_is_picked(self):
+        conf = self.config(transcribe_provider="claude", claude_streams="2")
+        target = conf.transcribe_target()
+        self.assertEqual(target.provider, "claude")
+        self.assertEqual(target.service, "Claude")
+        self.assertEqual(target.api_key, "")
+        # The model field carries the stream count.
+        self.assertEqual(target.model, "2")
+        conf["claude_streams"] = "9"
+        self.assertEqual(conf.transcribe_target().model, "1")
+        with mock.patch.object(api, "claude_cli", return_value="/bin/voice-dictate2"):
+            self.assertTrue(conf.transcribe_ready())
+        with mock.patch.object(api, "claude_cli", return_value=None):
+            self.assertFalse(conf.transcribe_ready())
+
     def test_google_ai_studio_when_it_is_picked(self):
         conf = self.config(transcribe_provider="gemini", gemini_api_key="AIza-test")
         target = conf.transcribe_target()

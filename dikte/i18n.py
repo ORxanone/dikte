@@ -426,6 +426,17 @@ TR = {
     "transcripts. Pick another speech to text provider in Settings.":
         "{service} zaman damgası döndürmediği için altyazı ya da toplantı dökümü "
         "çıkaramıyor. Ayarlar'dan başka bir yazıya çevirme sağlayıcısı seç.",
+    "Claude (Claude Code login)": "Claude (Claude Code girişi)",
+    "4 streams: an hour of video in about 4 min": "4 akış: 1 saatlik video yaklaşık 4 dk",
+    "2 streams: an hour of video in about 8 min": "2 akış: 1 saatlik video yaklaşık 8 dk",
+    "1 stream: an hour of video in about 15 min": "1 akış: 1 saatlik video yaklaşık 15 dk",
+    "Parallel streams": "Paralel akış",
+    "More streams finish sooner. It is not a published API, so fewer streams draw less attention to the account.":
+        "Daha çok akış daha hızlı biter. Resmî bir API değil; daha az akış hesaba daha az dikkat çeker.",
+    "Uses the Claude Code login on this machine, no API key.":
+        "Bu makinedeki Claude Code girişini kullanır, API anahtarı gerekmez.",
+    "voice-dictate2 not found. Install it from ~/voice-dictate-v2.":
+        "voice-dictate2 bulunamadı. ~/voice-dictate-v2 içinden kurun.",
     "Gives no timestamps, so subtitles and meetings need another provider.":
         "Zaman damgası vermez, altyazı ve toplantılar için başka bir sağlayıcı gerekir.",
     "{service} takes at most {size} MB of audio in one request.":

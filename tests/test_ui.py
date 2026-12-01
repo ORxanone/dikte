@@ -849,7 +849,7 @@ class Settings(DikteTest):
         window = self.window(cfg.Config())
         offered = [window.transcribe_provider.itemData(i)
                    for i in range(window.transcribe_provider.count())]
-        self.assertEqual(offered, ["local"] + list(cfg.TRANSCRIBERS))
+        self.assertEqual(offered, ["local", "claude"] + list(cfg.TRANSCRIBERS))
 
     def test_the_cleanup_box_offers_everyone_cleanup_py_dispatches_to(self):
         window = self.window(cfg.Config())

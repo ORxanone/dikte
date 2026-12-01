@@ -58,9 +58,17 @@ def _graphics_device_label(device):
 
 
 # The provider box offers what config knows how to reach, this machine first.
-TRANSCRIBE_PROVIDERS = ([("This machine (whisper.cpp)", "local")]
+TRANSCRIBE_PROVIDERS = ([("This machine (whisper.cpp)", "local"),
+                         ("Claude (Claude Code login)", "claude")]
                         + [(who.service, name)
                            for name, who in cfg.TRANSCRIBERS.items()])
+# Claude's stream counts and what each makes of an hour of video, measured on
+# 2026-12-01 (the server works through about four times real time per stream).
+CLAUDE_STREAM_LABELS = [
+    ("4", "4 streams: an hour of video in about 4 min"),
+    ("2", "2 streams: an hour of video in about 8 min"),
+    ("1", "1 stream: an hour of video in about 15 min"),
+]
 # Starting points for the model box; "Fetch model list" replaces them with
 # whatever the provider offers today.
 TRANSCRIBE_MODELS = {
@@ -1669,6 +1677,15 @@ class SettingsWindow(QDialog):
               "on OpenRouter returns segment times; empty means openai/whisper-1."))
         self.file_model_row = self._row(self.file_model)
         stt_form.addRow(t("Audio file model"), self.file_model_row)
+        # Claude only: how many streams a recording is sent in at once.
+        self.claude_streams = QComboBox()
+        for streams, label in CLAUDE_STREAM_LABELS:
+            self.claude_streams.addItem(t(label), streams)
+        self.claude_streams.setToolTip(t(
+            "More streams finish sooner. It is not a published API, so fewer "
+            "streams draw less attention to the account."))
+        self.claude_streams_row = self._row(self.claude_streams)
+        stt_form.addRow(t("Parallel streams"), self.claude_streams_row)
         # A spanning row: in the narrow field column a wrapped label gets a
         # height that fits one line, and the rest of the text is cut off.
         self.transcribe_status = QLabel("")
@@ -2793,6 +2810,7 @@ class SettingsWindow(QDialog):
         self.custom_url.setText(conf["custom_base_url"])
         self._shown_provider = ""
         self._select_data(self.transcribe_provider, conf["transcribe_provider"])
+        self._select_data(self.claude_streams, str(conf["claude_streams"]))
         self._provider_changed()  # selecting index 0 fires no signal
         self.file_model.setCurrentText(conf["openrouter_file_model"])
         binary_changed = self.local_whisper.custom_binary != conf["local_binary"]
@@ -2958,6 +2976,7 @@ class SettingsWindow(QDialog):
         if provider in self._models:
             self._models[provider] = self.transcribe_model.currentText().strip()
         conf["transcribe_provider"] = provider
+        conf["claude_streams"] = self.claude_streams.currentData() or "4"
         for name, who in cfg.TRANSCRIBERS.items():
             conf[who.key] = self._key_fields[name].text().strip()
             conf[who.model] = self._models[name].strip() or cfg.DEFAULTS[who.model]
@@ -3280,7 +3299,9 @@ class SettingsWindow(QDialog):
         provider = self.transcribe_provider.currentData() or "local"
         self._shown_provider = provider
         local = provider == "local"
-        self.stt_form.setRowVisible(self.transcribe_model_row, not local)
+        claude = provider == "claude"
+        self.stt_form.setRowVisible(self.transcribe_model_row, not local and not claude)
+        self.stt_form.setRowVisible(self.claude_streams_row, claude)
         self.stt_form.setRowVisible(self.file_model_row, provider == "openrouter")
         # Requesty transcribes with models it does not list, so there is
         # nothing for the button to fetch.
@@ -3291,6 +3312,12 @@ class SettingsWindow(QDialog):
         self.stt_form.setRowVisible(self.local_state, local)
         self._refresh_local_box()
         if local:
+            return
+        if claude:
+            self._say_transcribe(
+                t("Uses the Claude Code login on this machine, no API key.")
+                if api.claude_cli() else
+                t("voice-dictate2 not found. Install it from ~/voice-dictate-v2."))
             return
         self.transcribe_model.clear()
         self.transcribe_model.addItems(TRANSCRIBE_MODELS[provider])

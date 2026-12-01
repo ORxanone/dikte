@@ -1679,3 +1679,63 @@ class CustomServer(DikteTest):
             self.assertEqual(api.custom_models("", "http://h/v1", "Custom server",
                                                transcription=True),
                              ["whisper-large-v3"])
+
+
+class ClaudeTranscribe(DikteTest):
+    """voice-dictate2 stands in as a script: no network, no Claude login."""
+
+    CLAUDE = api.Target("claude", "Claude", "", "", "4")
+
+    def fake_cli(self, body):
+        script = self.path("voice-dictate2")
+        script.write_text("#!/bin/sh\n" + body)
+        script.chmod(0o755)
+        self.patch_attr(api, "claude_cli", lambda: str(script))
+        return script
+
+    def test_the_text_and_the_arguments(self):
+        args = self.path("args")
+        self.fake_cli(f'printf "%s\\n" "$@" > "{args}"\nprintf "  Salam dənya  "\n')
+        text = api.transcribe(self.CLAUDE, "/tmp/a.wav", language="az",
+                              prompt="Encar, Carify\nOpus")
+        self.assertEqual(text, "Salam d\u0259nya")
+        self.assertEqual(args.read_text().split("\n")[:-1], [
+            "transcribe", "/tmp/a.wav", "--streams", "4", "--lang", "az",
+            "--keyterms", "Encar,Carify,Opus"])
+
+    def test_auto_language_and_no_dictionary_send_neither(self):
+        args = self.path("args")
+        self.fake_cli(f'printf "%s\\n" "$@" > "{args}"\necho ok\n')
+        api.transcribe(self.CLAUDE, "/tmp/a.wav", language="auto", prompt="")
+        self.assertNotIn("--lang", args.read_text())
+        self.assertNotIn("--keyterms", args.read_text())
+
+    def test_a_failure_says_what_voice_dictate2_said(self):
+        self.fake_cli('echo "hiss\u0259 1/1 haz\u0131r" >&2\necho "X\u018fTA: WS r\u0259dd edildi: HTTP 403" >&2\nexit 1\n')
+        with self.assertRaises(api.ApiError) as caught:
+            api.transcribe(self.CLAUDE, "/tmp/a.wav")
+        self.assertIn("Claude", str(caught.exception))
+        self.assertIn("HTTP 403", str(caught.exception))
+
+    def test_nothing_heard_is_an_empty_transcript(self):
+        self.fake_cli("exit 0\n")
+        with self.assertRaises(api.ApiError):
+            api.transcribe(self.CLAUDE, "/tmp/a.wav")
+
+    def test_without_voice_dictate2(self):
+        self.patch_attr(api, "claude_cli", lambda: None)
+        with self.assertRaises(api.ApiError) as caught:
+            api.transcribe(self.CLAUDE, "/tmp/a.wav")
+        self.assertIn("voice-dictate2", str(caught.exception))
+
+    def test_stop_kills_it_where_it_stands(self):
+        self.fake_cli("exec sleep 30\n")
+        aborter = api.Aborter()
+        threading.Timer(0.3, aborter.abort).start()
+        started = time.monotonic()
+        with self.assertRaises(api.Aborted):
+            api.transcribe(self.CLAUDE, "/tmp/a.wav", aborter=aborter)
+        self.assertLess(time.monotonic() - started, 5)
+
+    def test_it_gives_no_times(self):
+        self.assertFalse(api.gives_times("claude"))

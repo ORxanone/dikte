@@ -259,6 +259,10 @@ class FileTranscriber(QObject):
         """
         if target.provider == "local":
             return [(wav_path, 0.0)]
+        # Claude cuts the file up and sends the pieces side by side itself
+        # (voice-dictate2), so it gets it whole, and nothing is uploaded.
+        if target.provider == "claude":
+            return [(wav_path, 0.0)]
 
         whole = _to_mp3(wav_path, workdir, "audio.mp3", self._abort)
         duration = wav_seconds(wav_path)

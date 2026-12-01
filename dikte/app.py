@@ -1283,7 +1283,8 @@ class Dikte:
         provider = self.conf["transcribe_provider"]
         if not api.gives_times(provider):
             self._on_meeting_error(str(api.no_times(
-                t(cfg.TRANSCRIBERS[provider].service))))
+                t(cfg.TRANSCRIBERS[provider].service)
+                if provider in cfg.TRANSCRIBERS else "Claude")))
             return
         base = meeting.new_base()
         _, wav_path = cfg.meeting_paths(base)

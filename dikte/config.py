@@ -701,6 +701,7 @@ DEFAULTS = {
     "gemini_transcribe_model": "gemini-3.5-flash-lite",
     # A file (async) model: a recording is sent whole, not streamed.
     "soniox_transcribe_model": "stt-async-v6",
+    "claude_streams": "4",   # streams a recording goes in to Claude: 1, 2 or 4
     "custom_transcribe_model": "",  # empty -> whatever the server serves
     # A stored language overrides this default. Hosted providers receive no
     # language hint in auto mode; local whisper also reports the detected code.
@@ -1077,6 +1078,12 @@ class Config:
         if name == "local":
             return api.Target("local", t("Local whisper"), "", "",
                               self["local_model"])
+        if name == "claude":
+            # No key: it signs in with the Claude Code login. The model field
+            # carries the stream count (api.CLAUDE_STREAMS).
+            streams = str(self["claude_streams"])
+            return api.Target("claude", "Claude", "", "",
+                              streams if streams in api.CLAUDE_STREAMS else "1")
         if name not in TRANSCRIBERS:
             # A config written by a fork, or by a version that dropped one. The
             # shipped default is not in the table, so this names the hosted one
@@ -1094,6 +1101,8 @@ class Config:
         """Whether speech to text could run right now, without opening Settings."""
         if self["transcribe_provider"] == "local":
             return self.local_whisper_ready()
+        if self["transcribe_provider"] == "claude":
+            return bool(api.claude_cli())
         target = self.transcribe_target()
         if target.provider == "custom":
             # The address is what it cannot run without; a key is optional.
