@@ -1700,8 +1700,15 @@ class ClaudeTranscribe(DikteTest):
                               prompt="Encar, Carify\nOpus")
         self.assertEqual(text, "Salam d\u0259nya")
         self.assertEqual(args.read_text().split("\n")[:-1], [
-            "transcribe", "/tmp/a.wav", "--streams", "4", "--lang", "az",
+            "transcribe", "/tmp/a.wav", "--streams", "4", "--backend", "anthropic",
+            "--lang", "az",
             "--keyterms", "Encar,Carify,Opus"])
+
+    def test_the_free_plan_goes_through_the_web_backend(self):
+        args = self.path("args")
+        self.fake_cli(f'printf "%s\\n" "$@" > "{args}"\necho ok\n')
+        api.transcribe(self.CLAUDE._replace(file_model="web"), "/tmp/a.wav")
+        self.assertIn("--backend\nweb\n", args.read_text())
 
     def test_auto_language_and_no_dictionary_send_neither(self):
         args = self.path("args")

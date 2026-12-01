@@ -257,6 +257,11 @@ class TranscribeTarget(DikteTest):
         self.assertEqual(target.model, "2")
         conf["claude_streams"] = "9"
         self.assertEqual(conf.transcribe_target().model, "1")
+        self.assertEqual(target.file_model, "anthropic")
+        conf["claude_backend"] = "web"
+        self.assertEqual(conf.transcribe_target().file_model, "web")
+        conf["claude_backend"] = "bogus"
+        self.assertEqual(conf.transcribe_target().file_model, "anthropic")
         with mock.patch.object(api, "claude_cli", return_value="/bin/voice-dictate2"):
             self.assertTrue(conf.transcribe_ready())
         with mock.patch.object(api, "claude_cli", return_value=None):

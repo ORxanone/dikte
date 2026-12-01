@@ -702,6 +702,7 @@ DEFAULTS = {
     # A file (async) model: a recording is sent whole, not streamed.
     "soniox_transcribe_model": "stt-async-v6",
     "claude_streams": "4",   # streams a recording goes in to Claude: 1, 2 or 4
+    "claude_backend": "anthropic",  # Claude account: "anthropic" (Pro/Max) or "web" (free)
     "custom_transcribe_model": "",  # empty -> whatever the server serves
     # A stored language overrides this default. Hosted providers receive no
     # language hint in auto mode; local whisper also reports the detected code.
@@ -1079,11 +1080,14 @@ class Config:
             return api.Target("local", t("Local whisper"), "", "",
                               self["local_model"])
         if name == "claude":
-            # No key: it signs in with the Claude Code login. The model field
-            # carries the stream count (api.CLAUDE_STREAMS).
+            # No key: it signs in with the Claude Code login, or with the
+            # claude.ai cookie voice-dictate2 keeps. The model field carries the
+            # stream count, file_model the account (api.CLAUDE_BACKENDS).
             streams = str(self["claude_streams"])
+            backend = self["claude_backend"]
             return api.Target("claude", "Claude", "", "",
-                              streams if streams in api.CLAUDE_STREAMS else "1")
+                              streams if streams in api.CLAUDE_STREAMS else "1",
+                              backend if backend in api.CLAUDE_BACKENDS else "anthropic")
         if name not in TRANSCRIBERS:
             # A config written by a fork, or by a version that dropped one. The
             # shipped default is not in the table, so this names the hosted one

@@ -1686,6 +1686,15 @@ class SettingsWindow(QDialog):
             "streams draw less attention to the account."))
         self.claude_streams_row = self._row(self.claude_streams)
         stt_form.addRow(t("Parallel streams"), self.claude_streams_row)
+        # Claude only: which login the speech goes through.
+        self.claude_backend = QComboBox()
+        self.claude_backend.addItem(t("Claude Code login (Pro/Max)"), "anthropic")
+        self.claude_backend.addItem(t("claude.ai in the browser (free plan)"), "web")
+        self.claude_backend.setToolTip(t(
+            "The free plan uses the claude.ai sessionKey cookie. Save it once in a "
+            "terminal with: voice-dictate2 web-login"))
+        self.claude_backend_row = self._row(self.claude_backend)
+        stt_form.addRow(t("Account"), self.claude_backend_row)
         # A spanning row: in the narrow field column a wrapped label gets a
         # height that fits one line, and the rest of the text is cut off.
         self.transcribe_status = QLabel("")
@@ -2811,6 +2820,7 @@ class SettingsWindow(QDialog):
         self._shown_provider = ""
         self._select_data(self.transcribe_provider, conf["transcribe_provider"])
         self._select_data(self.claude_streams, str(conf["claude_streams"]))
+        self._select_data(self.claude_backend, conf["claude_backend"])
         self._provider_changed()  # selecting index 0 fires no signal
         self.file_model.setCurrentText(conf["openrouter_file_model"])
         binary_changed = self.local_whisper.custom_binary != conf["local_binary"]
@@ -2977,6 +2987,7 @@ class SettingsWindow(QDialog):
             self._models[provider] = self.transcribe_model.currentText().strip()
         conf["transcribe_provider"] = provider
         conf["claude_streams"] = self.claude_streams.currentData() or "4"
+        conf["claude_backend"] = self.claude_backend.currentData() or "anthropic"
         for name, who in cfg.TRANSCRIBERS.items():
             conf[who.key] = self._key_fields[name].text().strip()
             conf[who.model] = self._models[name].strip() or cfg.DEFAULTS[who.model]
@@ -3302,6 +3313,7 @@ class SettingsWindow(QDialog):
         claude = provider == "claude"
         self.stt_form.setRowVisible(self.transcribe_model_row, not local and not claude)
         self.stt_form.setRowVisible(self.claude_streams_row, claude)
+        self.stt_form.setRowVisible(self.claude_backend_row, claude)
         self.stt_form.setRowVisible(self.file_model_row, provider == "openrouter")
         # Requesty transcribes with models it does not list, so there is
         # nothing for the button to fetch.
@@ -3315,7 +3327,8 @@ class SettingsWindow(QDialog):
             return
         if claude:
             self._say_transcribe(
-                t("Uses the Claude Code login on this machine, no API key.")
+                t("No API key: uses the Claude Code login, or the claude.ai cookie "
+                  "on the free plan.")
                 if api.claude_cli() else
                 t("voice-dictate2 not found. Install it from ~/voice-dictate-v2."))
             return

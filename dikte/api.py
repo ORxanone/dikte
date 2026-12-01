@@ -1046,6 +1046,9 @@ def _soniox_words(tokens):
 # many streams a recording is sent in at once (CLAUDE_STREAMS).
 CLAUDE_CLI = "voice-dictate2"
 CLAUDE_STREAMS = ("4", "2", "1")
+# "anthropic": the Claude Code login (Pro/Max). "web": a claude.ai cookie,
+# which works on the free plan (voice-dictate2 web-login stores it).
+CLAUDE_BACKENDS = ("anthropic", "web")
 
 
 def claude_cli():
@@ -1067,7 +1070,8 @@ def _claude_transcribe(target, audio_path, language, prompt, aborter):
     cli = claude_cli()
     if not cli:
         raise ApiError(t("voice-dictate2 not found. Install it from ~/voice-dictate-v2."))
-    command = [cli, "transcribe", audio_path, "--streams", target.model or "1"]
+    command = [cli, "transcribe", audio_path, "--streams", target.model or "1",
+               "--backend", target.file_model or "anthropic"]
     if language and language != "auto":
         command += ["--lang", language]
     terms = [term.strip() for term in re.split(r"[,\n]", prompt or "") if term.strip()]

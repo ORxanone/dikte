@@ -433,8 +433,13 @@ TR = {
     "Parallel streams": "Paralel akış",
     "More streams finish sooner. It is not a published API, so fewer streams draw less attention to the account.":
         "Daha çok akış daha hızlı biter. Resmî bir API değil; daha az akış hesaba daha az dikkat çeker.",
-    "Uses the Claude Code login on this machine, no API key.":
-        "Bu makinedeki Claude Code girişini kullanır, API anahtarı gerekmez.",
+    "No API key: uses the Claude Code login, or the claude.ai cookie on the free plan.":
+        "API anahtarı gerekmez: Claude Code girişini veya ücretsiz planda claude.ai çerezini kullanır.",
+    "Claude Code login (Pro/Max)": "Claude Code girişi (Pro/Max)",
+    "claude.ai in the browser (free plan)": "Tarayıcıdaki claude.ai (ücretsiz plan)",
+    "The free plan uses the claude.ai sessionKey cookie. Save it once in a terminal with: voice-dictate2 web-login":
+        "Ücretsiz plan claude.ai sessionKey çerezini kullanır. Terminalde bir kez kaydedin: voice-dictate2 web-login",
+    "Account": "Hesap",
     "voice-dictate2 not found. Install it from ~/voice-dictate-v2.":
         "voice-dictate2 bulunamadı. ~/voice-dictate-v2 içinden kurun.",
     "Gives no timestamps, so subtitles and meetings need another provider.":
